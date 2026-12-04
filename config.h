@@ -53,6 +53,9 @@ static const int thumb_sizes[] = { 32, 64, 96, 128, 160 };
 /* thumbnail size at startup, index into thumb_sizes[]: */
 static const int THUMB_SIZE = 3;
 
+/* max. RAM in MiB for in-memory thumbnails: */
+static const int THUMB_RAM_MB = 256;
+
 #endif
 #ifdef _MAPPINGS_CONFIG
 

@@ -36,6 +36,33 @@ Imlib_Image img_open(const fileinfo_t*);
 
 static char *cache_dir;
 
+#define THUMB_MEM(t) ((size_t) (t)->w * (t)->h * 4)
+#define THUMB_RAM_MAX ((size_t) THUMB_RAM_MB * 1024 * 1024)
+
+static void tns_free_thumb(tns_t *tns, thumb_t *t)
+{
+	if (t->im != NULL) {
+		imlib_context_set_image(t->im);
+		imlib_free_image();
+		t->im = NULL;
+		tns->mem -= MIN(tns->mem, THUMB_MEM(t));
+	}
+}
+
+/* free off-screen thumbnails, farthest first, until mem <= max */
+static void tns_evict(tns_t *tns, size_t max)
+{
+	int lo = 0, hi = *tns->cnt - 1;
+
+	while (tns->mem > max && (lo < tns->first || hi >= tns->end)) {
+		if (lo < tns->first && (hi < tns->end ||
+		    tns->first - lo >= hi - tns->end))
+			tns_free_thumb(tns, &tns->thumbs[lo++]);
+		else
+			tns_free_thumb(tns, &tns->thumbs[hi--]);
+	}
+}
+
 char* tns_cache_filepath(const char *filepath)
 {
 	size_t len;
@@ -162,6 +189,7 @@ void tns_init(tns_t *tns, fileinfo_t *files, const int *cnt, int *sel,
 	tns->sel = sel;
 	tns->win = win;
 	tns->dirty = false;
+	tns->mem = 0;
 
 	tns->zl = THUMB_SIZE;
 	tns_zoom(tns, 0);
@@ -240,11 +268,7 @@ bool tns_load(tns_t *tns, int n, bool force, bool cache_only)
 
 	t = &tns->thumbs[n];
 
-	if (t->im != NULL) {
-		imlib_context_set_image(t->im);
-		imlib_free_image();
-		t->im = NULL;
-	}
+	tns_free_thumb(tns, t);
 
 	if (!force) {
 		if ((im = tns_cache_load(file->path, &force)) != NULL) {
@@ -338,14 +362,16 @@ bool tns_load(tns_t *tns, int n, bool force, bool cache_only)
 			tns_cache_write(im, file->path, true);
 	}
 
-	if (cache_only) {
+	if (cache_only && tns->mem >= THUMB_RAM_MAX) {
 		imlib_free_image_and_decache();
 	} else {
 		t->im = tns_scale_down(im, thumb_sizes[tns->zl]);
 		imlib_context_set_image(t->im);
 		t->w = imlib_image_get_width();
 		t->h = imlib_image_get_height();
-		tns->dirty = true;
+		tns->mem += THUMB_MEM(t);
+		if (!cache_only || (n >= tns->first && n < tns->end))
+			tns->dirty = true;
 	}
 	file->flags |= FF_TN_INIT;
 
@@ -359,18 +385,10 @@ bool tns_load(tns_t *tns, int n, bool force, bool cache_only)
 
 void tns_unload(tns_t *tns, int n)
 {
-	thumb_t *t;
-
 	if (n < 0 || n >= *tns->cnt)
 		return;
 
-	t = &tns->thumbs[n];
-
-	if (t->im != NULL) {
-		imlib_context_set_image(t->im);
-		imlib_free_image();
-		t->im = NULL;
-	}
+	tns_free_thumb(tns, &tns->thumbs[n]);
 }
 
 void tns_check_view(tns_t *tns, bool scrolled)
@@ -434,10 +452,7 @@ void tns_render(tns_t *tns)
 	tns->loadnext = *tns->cnt;
 	tns->end = tns->first + cnt;
 
-	for (i = tns->r_first; i < tns->r_end; i++) {
-		if ((i < tns->first || i >= tns->end) && tns->thumbs[i].im != NULL)
-			tns_unload(tns, i);
-	}
+	tns_evict(tns, THUMB_RAM_MAX);
 	tns->r_first = tns->first;
 	tns->r_end = tns->end;
 

@@ -321,6 +321,7 @@ struct tns {
 	int loadnext;
 	int first, end;
 	int r_first, r_end;
+	size_t mem;
 
 	win_t *win;
 	int x;
